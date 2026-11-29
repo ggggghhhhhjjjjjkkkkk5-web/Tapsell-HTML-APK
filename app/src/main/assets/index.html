@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#090e16">
+<title>ماشین حساب</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden}
+body{margin:0;height:100dvh;background:radial-gradient(ellipse at 50% 0%,#26384d 0,#111a27 42%,#070b11 100%);font-family:Tahoma,Arial,sans-serif;color:#f7f9fc;display:flex;justify-content:center;align-items:center;padding:8px}
+.app{position:relative;width:min(100%,440px);height:calc(100dvh - 16px);max-height:900px;min-height:0;padding:10px;border:1px solid #263344;border-radius:26px;background:linear-gradient(145deg,#17212e,#080d14 75%);box-shadow:0 20px 60px #000b,inset 0 1px #ffffff17;display:grid;grid-template-rows:58px minmax(100px,0.9fr) minmax(0,2.5fr);gap:12px;overflow:hidden}
+header{display:flex;align-items:center;justify-content:center;min-height:0}
+header h1{font-size:clamp(19px,5vw,27px);text-align:center;margin:0;white-space:nowrap}
+.screen{height:100%;min-height:0;border-radius:24px;border:3px solid #08a9ff;background:linear-gradient(145deg,#07111c,#02060b);box-shadow:0 0 0 2px #075a9b,0 0 20px #008dff88,inset 0 0 25px #001d36;margin:0;padding:14px 16px;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
+#expression{font-size:clamp(19px,5vw,26px);color:#93a0b1;direction:ltr;text-align:right;min-height:36px;white-space:nowrap;overflow:auto;scrollbar-width:none}
+#result{font-size:clamp(38px,11vw,62px);font-weight:600;direction:ltr;text-align:right;white-space:nowrap;overflow-x:auto;scrollbar-width:none;margin-top:8px}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:9px;min-height:0}
+.key{height:100%;min-height:0;border-radius:22px;border:2px solid #566171;background:linear-gradient(145deg,#3b4655,#171e28 72%);color:#fff;font-size:clamp(24px,7vw,35px);font-weight:600;box-shadow:0 5px 0 #030609,inset 0 2px 5px #ffffff24;cursor:pointer;touch-action:manipulation}
+.key:active{transform:translateY(3px);box-shadow:0 2px 0 #030609,inset 0 2px 5px #ffffff24}
+.utility{font-size:clamp(22px,6vw,31px)}
+.clear{background:linear-gradient(#ff4545,#b90000);border-color:#ff7373}
+.operator{background:linear-gradient(145deg,#079bff,#003bbd);border-color:#24baff}
+.equals{background:linear-gradient(145deg,#ffad16,#e66b00);border-color:#ffd06c}
+@media(max-height:650px){
+.app{grid-template-rows:48px minmax(82px,.8fr) minmax(0,2.6fr);gap:8px;padding:8px}
+.keys{gap:6px}
+.key{border-radius:15px;font-size:clamp(21px,6vw,30px)}
+.screen{padding:10px 13px}
+}
+</style>
+</head>
+<body>
+<main class="app">
+<header><h1>ماشین حساب</h1></header>
+<section class="screen">
+ <div id="expression"></div>
+ <div id="result" aria-live="polite">0</div>
+</section>
+<section class="keys" id="keys">
+<button class="key clear utility" data-action="clear">C</button>
+<button class="key utility" data-action="clear-entry">CE</button>
+<button class="key utility" data-action="percent">%</button>
+<button class="key utility" data-action="back">⌫</button>
+<button class="key" data-num="7">7</button><button class="key" data-num="8">8</button><button class="key" data-num="9">9</button><button class="key operator" data-op="÷">÷</button>
+<button class="key" data-num="4">4</button><button class="key" data-num="5">5</button><button class="key" data-num="6">6</button><button class="key operator" data-op="×">×</button>
+<button class="key" data-num="1">1</button><button class="key" data-num="2">2</button><button class="key" data-num="3">3</button><button class="key operator" data-op="−">−</button>
+<button class="key" data-num="0">0</button><button class="key" data-num=".">.</button><button class="key operator" data-op="+">+</button><button class="key equals" data-action="equals">=</button>
+</section>
+</main>
+<script>
+(()=>{
+ 'use strict';
+ const result=document.getElementById('result');
+ const expression=document.getElementById('expression');
+ const keys=document.getElementById('keys');
+ const OPS=['+','−','×','÷'];
+ let tokens=[], current='0', entering=false, resultShown=true, error=false;
+
+ // Exact rational arithmetic with BigInt; decimal inputs are never converted to floating point.
+ const abs=n=>n<0n?-n:n;
+ const gcd=(a,b)=>{a=abs(a);b=abs(b);while(b){const t=a%b;a=b;b=t;}return a||1n;};
+ const rat=(n,d=1n)=>{
+   if(d===0n)throw new Error('zero');
+   if(d<0n){n=-n;d=-d;}
+   const g=gcd(n,d);return {n:n/g,d:d/g};
+ };
+ const decimalToRat=s=>{
+   if(!/^-?\d+(\.\d*)?$/.test(s))throw new Error('number');
+   const neg=s[0]==='-', raw=neg?s.slice(1):s, p=raw.split('.');
+   const frac=p[1]||'', den=10n**BigInt(frac.length);
+   let num=BigInt((p[0]||'0')+frac);
+   if(neg)num=-num;
+   return rat(num,den);
+ };
+ const add=(a,b)=>rat(a.n*b.d+b.n*a.d,a.d*b.d);
+ const sub=(a,b)=>rat(a.n*b.d-b.n*a.d,a.d*b.d);
+ const mul=(a,b)=>rat(a.n*b.n,a.d*b.d);
+ const div=(a,b)=>{if(b.n===0n)throw new Error('zero');return rat(a.n*b.d,a.d*b.n);};
+ const formatRat=x=>{
+   const negative=x.n<0n, n=abs(x.n), d=x.d;
+   const integer=n/d, rem=n%d;
+   if(rem===0n)return (negative?'-':'')+integer.toString();
+   // Round to 15 digits after the decimal point; calculations remain exact internally.
+   const scale=1000000000000000n;
+   let scaled=(rem*scale*2n+d)/(2n*d);
+   let whole=integer+scaled/scale;
+   let fraction=(scaled%scale).toString().padStart(15,'0').replace(/0+$/,'');
+   if(!fraction) return (negative?'-':'')+whole.toString();
+   return (negative?'-':'')+whole.toString()+'.'+fraction;
+ };
+ const fmtInput=s=>s;
+ const pretty=s=>{
+   if(s==='خطا')return s;
+   const [a,b]=String(s).split('.');
+   const sign=a.startsWith('-')?'-':'';
+   const integer=a.replace('-','').replace(/\B(?=(\d{3})+(?!\d))/g,',');
+   return sign+integer+(b!==undefined?'.'+b:'');
+ };
+ const isOp=t=>OPS.includes(t);
+ const render=()=>{
+   const parts=tokens.map(t=>isOp(t)?t:pretty(t));
+   if(entering || (tokens.length===0&&!resultShown))parts.push(pretty(current));
+   expression.textContent=parts.join(' ');
+   result.textContent=resultShown?pretty(current):'';
+ };
+ const reset=()=>{tokens=[];current='0';entering=false;resultShown=true;error=false;render();};
+ const beginNew=()=>{if(resultShown&&tokens.length===0){current='0';entering=false;resultShown=false;}};
+ function digit(d){
+   if(error)reset();
+   beginNew();
+   if(!entering){current=d==='.'?'0.':d;entering=true;}
+   else if(d==='.'){if(!current.includes('.'))current+='.';}
+   else if(current==='0')current=d;
+   else if(current==='-0')current='-'+d;
+   else if(current.replace('-','').replace('.','').length<30)current+=d;
+   render();
+ }
+ function operator(next){
+   if(error)return;
+   if(resultShown&&tokens.length===0){tokens=[current];resultShown=false;entering=false;}
+   else if(entering){tokens.push(current);entering=false;}
+   else if(tokens.length===0)tokens.push(current);
+   if(tokens.length&&isOp(tokens[tokens.length-1]))tokens[tokens.length-1]=next;
+   else tokens.push(next);
+   render();
+ }
+ function evaluate(ts){
+   if(!ts.length||isOp(ts[ts.length-1]))throw new Error('incomplete');
+   const values=[],ops=[];
+   const precedence=o=>(o==='×'||o==='÷')?2:1;
+   const apply=()=>{
+     if(values.length<2||!ops.length)throw new Error('syntax');
+     const b=values.pop(),a=values.pop(),o=ops.pop();
+     values.push(o==='+'?add(a,b):o==='−'?sub(a,b):o==='×'?mul(a,b):div(a,b));
+   };
+   for(const t of ts){
+     if(isOp(t)){
+       while(ops.length&&precedence(ops[ops.length-1])>=precedence(t))apply();
+       ops.push(t);
+     }else values.push(decimalToRat(t));
+   }
+   while(ops.length)apply();
+   if(values.length!==1)throw new Error('syntax');
+   return values[0];
+ }
+ function equals(){
+   if(error||(!entering&&tokens.length===0))return;
+   const ts=tokens.slice();
+   if(entering)ts.push(current);
+   else if(!ts.length||isOp(ts[ts.length-1]))return;
+   const shown=ts.map(t=>isOp(t)?t:pretty(t)).join(' ');
+   try{
+     current=formatRat(evaluate(ts));
+     error=false;
+   }catch(e){current='خطا';error=true;}
+   expression.textContent=shown+' =';
+   tokens=[];entering=false;resultShown=true;
+   result.textContent=pretty(current);
+ }
+ function clearEntry(){
+   if(error){reset();return;}
+   current='0';entering=false;
+   if(tokens.length===0)resultShown=false;
+   render();
+ }
+ function backspace(){
+   if(error){reset();return;}
+   if(resultShown&&tokens.length===0){reset();return;}
+   if(entering){
+     current=current.length>1?current.slice(0,-1):'0';
+     if(current==='-'||current==='')current='0';
+   }else if(tokens.length&&isOp(tokens[tokens.length-1])){
+     tokens.pop();
+     if(tokens.length&&!isOp(tokens[tokens.length-1])){current=tokens.pop();entering=true;}
+   }
+   render();
+ }
+ function percent(){
+   if(error)return;
+   try{
+     const value=div(decimalToRat(current),rat(100n));
+     current=formatRat(value);entering=true;resultShown=false;render();
+   }catch(e){current='خطا';error=true;resultShown=true;render();}
+ }
+ keys.addEventListener('click',e=>{
+   const b=e.target.closest('button');if(!b)return;
+   if(b.dataset.num!==undefined){digit(b.dataset.num);return;}
+   if(b.dataset.op){operator(b.dataset.op);return;}
+   switch(b.dataset.action){
+     case 'clear':reset();break;
+     case 'clear-entry':clearEntry();break;
+     case 'back':backspace();break;
+     case 'percent':percent();break;
+     case 'equals':equals();break;
+   }
+ });
+ document.addEventListener('keydown',e=>{
+   if(/^[0-9.]$/.test(e.key)){digit(e.key);return;}
+   if(e.key==='+'){operator('+');return;}
+   if(e.key==='-'){operator('−');return;}
+   if(e.key==='*'){operator('×');return;}
+   if(e.key==='/'){operator('÷');return;}
+   if(e.key==='Enter'||e.key==='='){e.preventDefault();equals();return;}
+   if(e.key==='Backspace'){backspace();return;}
+   if(e.key==='Escape')reset();
+ });
+ render();
+})();
+</script>
+</body>
+</html>
